@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# sigmaos-tcpdump — packet capture helper for SigmaOS.
+# Preset capture profiles over tcpdump(1): quick grabs, ring-buffer
+# long-running captures, and interface listing.
+# Inspired by Wireshark capture presets and `tcpdump -i any` workflows.
+#
+# Commands:
+#   sigmaos-tcpdump ifaces            List capture-capable interfaces
+#   sigmaos-tcpdump quick [FILTER]    60s capture, 200 packets, all ifaces
+#   sigmaos-tcpdump host IP           Capture traffic to/from IP (60s)
+#   sigmaos-tcpdump port PORT         Capture a TCP/UDP port (60s)
+#   sigmaos-tcpdump ring IFACE SIZE_MB DURATION_MIN  Long capture w/ rotation
+#   sigmaos-tcpdump read FILE [FILTER]  Read a saved pcap
+#   -h, --help                        Show this help
+#
+# Requires: tcpdump + sudo for live capture. Reading pcap needs no sudo.
+# Exit code: 0 ok, 1 usage, 2 tcpdump missing.
+
+set -u
+PROG="sigmaos-tcpdump"
+TCPDUMP="${SIGMAOS_TCPDUMP:-tcpdump}"
+SUDO="${SIGMAOS_SUDO:-sudo}"
+CAP_DIR="${SIGMAOS_PCAP_DIR:-$HOME/.local/share/sigmaos/pcap}"
+
+usage() {
+    cat <<EOF
+Usage: $PROG <command> [args]
+
+  ifaces                  List interfaces tcpdump can capture on
+  quick [FILTER]          60s, 200 packets on 'any' (default filter: none)
+  host IP                 60s capture for a host
+  port PORT               60s capture for tcp/udp port
+  ring IFACE SIZE_MB MIN  Rotating capture: SIZE_MB per file, MIN minutes
+  read FILE [FILTER]      Print packets from a saved pcap
+  -h, --help              Show this help
+EOF
+}
+
+have_tcpdump() {
+    command -v "$TCPDUMP" >/dev/null 2>&1 || {
+        echo "$PROG: tcpdump not installed (sudo pacman -S tcpdump)" >&2; return 2; }
+}
+
+cmd_ifaces() {
+    have_tcpdump || return 2
+    "$TCPDUMP" --list-interfaces 2>/dev/null
+}
+
+run_capture() {
+    local filter="$1"; shift
+    have_tcpdump || return 2
+    mkdir -p "$CAP_DIR"
+    local out="$CAP_DIR/cap-$(date +%Y%m%d-%H%M%S).pcap"
+    echo "$PROG: capturing to $out (Ctrl-C to stop early)"
+    $SUDO "$TCPDUMP" -i any -nn -s0 -w "$out" $filter "$@" 2>&1 | head -5
+    echo "saved: $out"
+}
+
+cmd_quick() { run_capture "${1:-}" -c 200; }
+cmd_host()  { [[ -n "${1:-}" ]] || { echo "Usage: $PROG host IP" >&2; return 1; }; run_capture "host $1" -G 60 -W 1; }
+cmd_port()  { [[ -n "${1:-}" ]] || { echo "Usage: $PROG port PORT" >&2; return 1; }; run_capture "port $1" -G 60 -W 1; }
+
+cmd_ring() {
+    local iface="${1:-}" size="${2:-100}" mins="${3:-60}"
+    [[ -n "$iface" ]] || { echo "Usage: $PROG ring IFACE SIZE_MB MINUTES" >&2; return 1; }
+    have_tcpdump || return 2
+    mkdir -p "$CAP_DIR"
+    local prefix="$CAP_DIR/ring-$(date +%Y%m%d-%H%M%S)"
+    echo "$PROG: rotating ${size}MB files for ${mins}min on $iface -> $prefix-*"
+    $SUDO "$TCPDUMP" -i "$iface" -nn -s0 -C "$size" -W "$((mins * 60 / 10 + 1))" -G 10 -w "$prefix" 2>&1 | head -5
+}
+
+cmd_read() {
+    local f="${1:-}" filter="${2:-}"
+    [[ -f "$f" ]] || { echo "$PROG: no such file: $f" >&2; return 1; }
+    have_tcpdump || return 2
+    "$TCPDUMP" -nn -r "$f" $filter 2>/dev/null | head -100
+}
+
+case "${1:-quick}" in
+    ifaces)   cmd_ifaces ;;
+    quick)    shift; cmd_quick "$@" ;;
+    host)     shift; cmd_host "$@" ;;
+    port)     shift; cmd_port "$@" ;;
+    ring)     shift; cmd_ring "$@" ;;
+    read)     shift; cmd_read "$@" ;;
+    -h|--help|help) usage; exit 0 ;;
+    "")       cmd_quick ;;
+    *) echo "$PROG: unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac
