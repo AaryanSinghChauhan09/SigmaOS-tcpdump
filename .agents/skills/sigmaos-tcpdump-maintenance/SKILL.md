@@ -1,6 +1,6 @@
 ---
 name: sigmaos-tcpdump-maintenance
-description: Maintain SigmaOS-tcpdump (sigmaos): Packet capture helper — presets, ring buffer, pcap read.
+description: "Maintain SigmaOS-tcpdump (sigmaos): Packet capture helper — presets, ring buffer, pcap read."
 ---
 
 # SigmaOS-tcpdump Maintenance & Parity Skill
