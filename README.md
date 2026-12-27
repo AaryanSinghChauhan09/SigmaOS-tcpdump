@@ -1,8 +1,8 @@
 # SigmaOS-tcpdump
 
-- **Description:** Packet capture helper — presets, ring buffer, pcap read.
+- **Description:** tcpdump presets + pure-sysfs ifaces/stats, pcap magic check, list/clean
 - **Kind:** system_tool
-- **Language:** Shell · **Maturity:** Stable
+- **Language:** shell · **Maturity:** Stable
 - **Implementation:** shell tool(s): `sigmaos-tcpdump`
 - **Tests:** `tests/` present
 - **Provides:** `networking`
@@ -10,21 +10,24 @@
 ## CLI
 
 ```
-sigmaos-tcpdump ifaces            List capture-capable interfaces
+sigmaos-tcpdump ifaces            List interfaces (up/down, counters)
+  sigmaos-tcpdump stats IFACE       RX/TX packet+byte counters
   sigmaos-tcpdump quick [FILTER]    60s capture, 200 packets, all ifaces
   sigmaos-tcpdump host IP           Capture traffic to/from IP (60s)
   sigmaos-tcpdump port PORT         Capture a TCP/UDP port (60s)
   sigmaos-tcpdump ring IFACE SIZE_MB DURATION_MIN  Long capture w/ rotation
   sigmaos-tcpdump read FILE [FILTER]  Read a saved pcap
+  sigmaos-tcpdump list [DIR]        List saved pcaps
+  sigmaos-tcpdump clean [DAYS]      Delete pcaps older than DAYS (default 7)
   -h, --help                        Show this help
 
-Requires: tcpdump + sudo for live capture. Reading pcap needs no sudo.
+Requires: tcpdump + sudo for live capture. Reading/listing needs no sudo.
 Exit code: 0 ok, 1 usage, 2 tcpdump missing.
 ```
 
 ## Test evidence
 
-bash -n clean; live-verified ifaces/stats/list/clean on real /sys + fixture pcaps
+bash -n clean; live-verified ifaces/stats; fixture pcaps for list/clean
 
 ## Quick start
 
