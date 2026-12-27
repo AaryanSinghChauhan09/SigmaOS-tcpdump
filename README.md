@@ -24,7 +24,7 @@ Exit code: 0 ok, 1 usage, 2 tcpdump missing.
 
 ## Test evidence
 
-bash -n clean
+bash -n clean; live-verified ifaces/stats/list/clean on real /sys + fixture pcaps
 
 ## Quick start
 

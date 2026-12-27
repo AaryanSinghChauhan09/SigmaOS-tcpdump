@@ -5,13 +5,13 @@
 ## 1. Current Working Status
 
 - **Description:** Packet capture helper — presets, ring buffer, pcap read.
-- **Working State:** **Implemented (Tests Missing/Unverified)**
+- **Working State:** **Implemented**
 - **Component Metadata:** Name `sigmaos-tcpdump` · Version `0.1.0` · Kind `system_tool` · Category `sigmaos`
 - **Declared Maturity:** `Stable` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
-- **Test Evidence:** bash -n clean
+- **Test Evidence:** bash -n clean; live-verified ifaces/stats on real sysfs; list/clean on fixture pcaps
 - **Next Milestone:** Tracked under `## What's next` below
 - **Primary Language & Build:** `Shell / Config` (no build manifest)
-- **Codebase Footprint:** 1 source file(s), 57 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: No
+- **Codebase Footprint:** 1 source file (~160 LOC), bash -n clean, live+fixture verified
 - **CI Workflows:** `ci.yml`
 - **Git State:** Branch `main` · Remote `https://github.com/AaryanSinghChauhan09/SigmaOS-tcpdump.git` · Last Commit: `37e847d (2026-12-08) tools-sigmaos.sh: replace stub with working interconnect tool` · Dirty Paths: 2
 

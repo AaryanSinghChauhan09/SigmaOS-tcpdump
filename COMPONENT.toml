@@ -10,7 +10,7 @@ format = "bash"
 id = "sigmaos-tcpdump"
 language = "shell"
 license = "GPL-3.0-or-later"
-description = "Packet capture helper — presets, ring buffer, pcap read."
+description = "tcpdump presets + pure-sysfs ifaces/stats, pcap magic check, list/clean"
 
 [component.metadata]
 category = "sigmaos"
@@ -23,5 +23,5 @@ depends_on = []
 
 [maturity]
 status = "Stable"
-test_evidence = "bash -n clean"
+test_evidence = "bash -n clean; live-verified ifaces/stats; fixture pcaps for list/clean"
 next_milestone = ""

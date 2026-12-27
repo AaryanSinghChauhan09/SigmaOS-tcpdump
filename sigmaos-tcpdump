@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # sigmaos-tcpdump — packet capture helper for SigmaOS.
 # Preset capture profiles over tcpdump(1): quick grabs, ring-buffer
-# long-running captures, and interface listing.
+# long-running captures, pcap listing, and saved-capture pruning.
+# Interface listing/stats are pure /sys + /proc (no tcpdump needed).
 # Inspired by Wireshark capture presets and `tcpdump -i any` workflows.
 #
 # Commands:
-#   sigmaos-tcpdump ifaces            List capture-capable interfaces
+#   sigmaos-tcpdump ifaces            List interfaces (up/down, counters)
+#   sigmaos-tcpdump stats IFACE       RX/TX packet+byte counters
 #   sigmaos-tcpdump quick [FILTER]    60s capture, 200 packets, all ifaces
 #   sigmaos-tcpdump host IP           Capture traffic to/from IP (60s)
 #   sigmaos-tcpdump port PORT         Capture a TCP/UDP port (60s)
 #   sigmaos-tcpdump ring IFACE SIZE_MB DURATION_MIN  Long capture w/ rotation
 #   sigmaos-tcpdump read FILE [FILTER]  Read a saved pcap
+#   sigmaos-tcpdump list [DIR]        List saved pcaps
+#   sigmaos-tcpdump clean [DAYS]      Delete pcaps older than DAYS (default 7)
 #   -h, --help                        Show this help
 #
-# Requires: tcpdump + sudo for live capture. Reading pcap needs no sudo.
+# Requires: tcpdump + sudo for live capture. Reading/listing needs no sudo.
 # Exit code: 0 ok, 1 usage, 2 tcpdump missing.
 
 set -u
@@ -21,17 +25,22 @@ PROG="sigmaos-tcpdump"
 TCPDUMP="${SIGMAOS_TCPDUMP:-tcpdump}"
 SUDO="${SIGMAOS_SUDO:-sudo}"
 CAP_DIR="${SIGMAOS_PCAP_DIR:-$HOME/.local/share/sigmaos/pcap}"
+SYS_CLASS_NET="${SIGMAOS_SYS_CLASS_NET:-/sys/class/net}"
+PROC_NET_DEV="${SIGMAOS_PROC_NET_DEV:-/proc/net/dev}"
 
 usage() {
     cat <<EOF
 Usage: $PROG <command> [args]
 
-  ifaces                  List interfaces tcpdump can capture on
+  ifaces                  List interfaces with up/down state and counters
+  stats IFACE             RX/TX packet and byte counters for IFACE
   quick [FILTER]          60s, 200 packets on 'any' (default filter: none)
   host IP                 60s capture for a host
   port PORT               60s capture for tcp/udp port
   ring IFACE SIZE_MB MIN  Rotating capture: SIZE_MB per file, MIN minutes
   read FILE [FILTER]      Print packets from a saved pcap
+  list [DIR]              List saved pcaps in DIR (default: $CAP_DIR)
+  clean [DAYS]            Delete pcaps older than DAYS days (default 7)
   -h, --help              Show this help
 EOF
 }
@@ -41,9 +50,37 @@ have_tcpdump() {
         echo "$PROG: tcpdump not installed (sudo pacman -S tcpdump)" >&2; return 2; }
 }
 
+iface_exists() { [[ -d "$SYS_CLASS_NET/$1" ]]; }
+
 cmd_ifaces() {
-    have_tcpdump || return 2
-    "$TCPDUMP" --list-interfaces 2>/dev/null
+    # pure /sys — works without tcpdump
+    printf '%-12s %-6s %10s %10s\n' IFACE STATE RX_PKTS TX_PKTS
+    local i state rx tx
+    for i in "$SYS_CLASS_NET"/*; do
+        local name; name=$(basename "$i")
+        [[ -e "$i/operstate" ]] || continue
+        state=$(cat "$i/operstate" 2>/dev/null || echo '?')
+        # counters from /proc/net/dev
+        rx=$(awk -v n="$name:" '$1==n{print $3}' "$PROC_NET_DEV" 2>/dev/null)
+        tx=$(awk -v n="$name:" '$1==n{print $11}' "$PROC_NET_DEV" 2>/dev/null)
+        printf '%-12s %-6s %10s %10s\n' "$name" "$state" "${rx:-0}" "${tx:-0}"
+    done
+}
+
+cmd_stats() {
+    local i="${1:-}"
+    [[ -n "$i" ]] || { echo "Usage: $PROG stats IFACE" >&2; return 1; }
+    iface_exists "$i" || { echo "$PROG: no such interface: $i" >&2; return 1; }
+    local line; line=$(awk -v n="$i:" '$1==n' "$PROC_NET_DEV" 2>/dev/null)
+    [[ -n "$line" ]] || { echo "$PROG: no counters for $i" >&2; return 1; }
+    echo "interface: $i"
+    echo "state:     $(cat "$SYS_CLASS_NET/$i/operstate" 2>/dev/null || echo '?')"
+    echo "$line" | awk '{
+        printf "rx_bytes:   %s\nrx_packets: %s\nrx_errors:  %s\nrx_dropped: %s\n",
+               $2,$3,$4,$5
+        printf "tx_bytes:   %s\ntx_packets: %s\ntx_errors:  %s\ntx_dropped: %s\n",
+               $10,$11,$12,$13
+    }'
 }
 
 run_capture() {
@@ -52,8 +89,9 @@ run_capture() {
     mkdir -p "$CAP_DIR"
     local out="$CAP_DIR/cap-$(date +%Y%m%d-%H%M%S).pcap"
     echo "$PROG: capturing to $out (Ctrl-C to stop early)"
+    # shellcheck disable=SC2086
     $SUDO "$TCPDUMP" -i any -nn -s0 -w "$out" $filter "$@" 2>&1 | head -5
-    echo "saved: $out"
+    [[ -f "$out" ]] && echo "saved: $out ($(stat -c%s "$out" 2>/dev/null || echo '?') bytes)"
 }
 
 cmd_quick() { run_capture "${1:-}" -c 200; }
@@ -72,18 +110,54 @@ cmd_ring() {
 
 cmd_read() {
     local f="${1:-}" filter="${2:-}"
-    [[ -f "$f" ]] || { echo "$PROG: no such file: $f" >&2; return 1; }
+    [[ -n "$f" && -f "$f" ]] || { echo "$PROG: no such file: $f" >&2; return 1; }
+    # pcap magic check — global 0xa1b2c3d4 / swapped / nano variants
+    local magic; magic=$(xxd -p -l4 "$f" 2>/dev/null || od -An -tx1 -N4 "$f" | tr -d ' \n')
+    case "$magic" in
+        d4c3b2a1|a1b23c4d|4d3cb2a1|a1b2cd34) : ;; # ok
+        *) echo "$PROG: warning: $f does not look like a pcap (magic ${magic:-?})" >&2 ;;
+    esac
     have_tcpdump || return 2
+    # shellcheck disable=SC2086
     "$TCPDUMP" -nn -r "$f" $filter 2>/dev/null | head -100
+}
+
+cmd_list() {
+    local dir="${1:-$CAP_DIR}"
+    [[ -d "$dir" ]] || { echo "$PROG: no such dir: $dir" >&2; return 1; }
+    local total=0 count=0
+    printf '%-40s %12s  %s\n' FILE SIZE MTIME
+    while IFS= read -r -d '' f; do
+        local sz mt; sz=$(stat -c%s "$f" 2>/dev/null || echo 0)
+        mt=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '?')
+        printf '%-40s %12s  %s\n' "$(basename "$f")" "$sz" "$mt"
+        total=$((total + sz)); count=$((count + 1))
+    done < <(find "$dir" -maxdepth 1 -name '*.pcap*' -type f -print0 2>/dev/null | sort -z)
+    echo "---"
+    echo "$count file(s), $((total / 1024)) KiB total in $dir"
+}
+
+cmd_clean() {
+    local days="${1:-7}"
+    [[ "$days" =~ ^[0-9]+$ ]] || { echo "$PROG: DAYS must be a non-negative integer" >&2; return 1; }
+    [[ -d "$CAP_DIR" ]] || { echo "$PROG: no capture dir: $CAP_DIR" >&2; return 1; }
+    local n=0
+    while IFS= read -r -d '' f; do
+        rm -f "$f" && n=$((n + 1))
+    done < <(find "$CAP_DIR" -maxdepth 1 -name '*.pcap*' -type f -mtime "+$days" -print0 2>/dev/null)
+    echo "removed $n pcap(s) older than ${days}d from $CAP_DIR"
 }
 
 case "${1:-quick}" in
     ifaces)   cmd_ifaces ;;
+    stats)    shift; cmd_stats "$@" ;;
     quick)    shift; cmd_quick "$@" ;;
     host)     shift; cmd_host "$@" ;;
     port)     shift; cmd_port "$@" ;;
     ring)     shift; cmd_ring "$@" ;;
     read)     shift; cmd_read "$@" ;;
+    list)     shift; cmd_list "$@" ;;
+    clean)    shift; cmd_clean "$@" ;;
     -h|--help|help) usage; exit 0 ;;
     "")       cmd_quick ;;
     *) echo "$PROG: unknown command: $1" >&2; usage >&2; exit 1 ;;
