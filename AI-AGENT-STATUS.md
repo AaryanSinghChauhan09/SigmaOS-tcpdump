@@ -7,11 +7,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-tcpdump
-- **Description:** Packet capture helper — presets, ring buffer, pcap read.
+- **Description:** tcpdump presets + pure-sysfs ifaces/stats, pcap magic check, list/clean
 - **Implementation:** 2 shell script(s), ~111 LOC + shell tool(s): `sigmaos-tcpdump`
 - **Language:** shell · **Maturity:** Stable
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** skills: add 10-distro parity benchmarks (2026-12-24)
+- **Last commit:** docs(wiki): add _Sidebar.md navigation generated from wiki pages (2027-01-01)
 - **Working tree:** clean
 
 ## Connection status
@@ -26,7 +26,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## What's next
 
 - **Declared maturity:** `Stable`
-- **Test evidence:** bash -n clean
+- **Test evidence:** bash -n clean; live-verified ifaces/stats; fixture pcaps for list/clean
 - Regression-watch: keep parity audits green, respond to fleet issues, and document behavior changes in `wiki/`.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
